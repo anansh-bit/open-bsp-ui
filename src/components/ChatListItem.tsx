@@ -29,9 +29,12 @@ import { TickContext } from "@/contexts/useTick";
 import { useTranslation } from "@/hooks/useTranslation";
 import { AtSign, ExternalLink } from "lucide-react";
 import {
+  blankCommentLabel,
   bundleLabel,
   bundleMedia,
   bundleText,
+  contactsLabel,
+  locationLabel,
   mediaCategory,
   shareLabel,
   unsupportedLabel,
@@ -39,13 +42,14 @@ import {
 
 import { useCurrentAgent, useCurrentAgents } from "@/queries/useAgents";
 import {
+  contactHandle,
   contactPicture,
   senderHandle,
   useContactAddress,
 } from "@/queries/useContactsAddresses";
 import { useMediaUrl } from "@/queries/useStoredImage";
 import { useSeen } from "@/hooks/useSeen";
-import { formatPhoneNumber, nameInitials } from "@/utils/FormatUtils";
+import { nameInitials } from "@/utils/FormatUtils";
 import { useContactName } from "@/queries/useContacts";
 import { useNavigate } from "@tanstack/react-router";
 import { interactiveText } from "./Message/interactive";
@@ -387,16 +391,18 @@ export default function ChatListItem({ itemId }: { itemId: string }) {
     personName ||
     contactName(contactAddress?.extra) ||
     (igExtra?.username ? `@${igExtra.username}` : undefined) ||
-    conversation?.name;
+    conversation?.name ||
+    // An id tells nothing where the service gives a number or a username.
+    (conversation?.service === "telegram" && contactAddress
+      ? contactHandle(contactAddress)
+      : undefined);
 
   // Nameless: show the address. Only a peer's address is a phone number worth
   // formatting — a group or channel addresses a container, not a person.
   const displayName =
     name ||
-    (peer &&
-    (conversation?.service === "whatsapp" ||
-      conversation?.service === "whatsapp-web")
-      ? formatPhoneNumber(peer)
+    (peer && conversation
+      ? senderHandle(conversation.service, peer, null)
       : conversation?.address) ||
     "?";
 
@@ -603,6 +609,12 @@ export default function ChatListItem({ itemId }: { itemId: string }) {
                         preview.content.kind === "group_invite" &&
                         `👥 ${preview.content.data.name ?? t("Invitación al grupo")}`}
                       {preview?.content.type === "data" &&
+                        preview.content.kind === "contacts" &&
+                        contactsLabel(preview.content.data, t)}
+                      {preview?.content.type === "data" &&
+                        preview.content.kind === "location" &&
+                        locationLabel(preview.content.data, t)}
+                      {preview?.content.type === "data" &&
                         preview.content.kind === "unsupported" &&
                         unsupportedLabel(preview.content, t)}
                       {preview?.content.type === "data" &&
@@ -612,6 +624,8 @@ export default function ChatListItem({ itemId }: { itemId: string }) {
                         preview.content.kind !== "share" &&
                         preview.content.kind !== "order" &&
                         preview.content.kind !== "group_invite" &&
+                        preview.content.kind !== "contacts" &&
+                        preview.content.kind !== "location" &&
                         preview.content.kind !== "unsupported" &&
                         preview.content.kind !== "reaction" &&
                         (preview.content.kind === "template"
@@ -620,10 +634,13 @@ export default function ChatListItem({ itemId }: { itemId: string }) {
                                 whatsappToMarkdown(preview.content.text),
                               )
                             : preview.content.data.name
-                          : preview.content.text !== undefined
-                            ? plainText(preview.content.text)
-                            : (interactiveText(preview.content) ??
-                              JSON.stringify(preview.content.data)))}
+                          : preview.content.kind === "comment" &&
+                              !preview.content.text
+                            ? blankCommentLabel(t)
+                            : preview.content.text !== undefined
+                              ? plainText(preview.content.text)
+                              : (interactiveText(preview.content) ??
+                                JSON.stringify(preview.content.data)))}
                       {(preview?.content.type === "file" ||
                         preview?.content.type === "parts" ||
                         (preview?.content.type === "data" &&

@@ -12,9 +12,11 @@ import DocumentMessage from "./DocumentMessage";
 import ImageMessage from "./ImageMessage";
 import VideoMessage from "./VideoMessage";
 import PartsMessage from "./PartsMessage";
-import { mediaCategory, unsupportedLabel } from "./media";
-import StatusIcon from "./StatusIcon";
-import { MessageContext } from "./MessageContext";
+import ContactsMessage from "./ContactsMessage";
+import LocationMessage from "./LocationMessage";
+import { blankCommentLabel, mediaCategory, unsupportedLabel } from "./media";
+import MessageTime from "./MessageTime";
+import { MessageContext, useMark } from "./MessageContext";
 import Quote, { PostQuote, type PostQuoteData } from "./Quote";
 import dayjs from "dayjs";
 import { md } from "@/utils/markdown";
@@ -46,13 +48,14 @@ import type { Json } from "@/supabase/db_types";
 import { useQuotedMessage } from "@/queries/useQuotedMessage";
 import { replyRef } from "@/utils/ReplyUtils";
 import {
+  LIKE,
   type Reaction,
   needsWindow,
   ownReactor,
   react as sendReaction,
   reactRef,
 } from "@/utils/ReactionUtils";
-import { ReactButton, ReactionPill } from "./Reactions";
+import { LikeButton, ReactButton, ReactionPill } from "./Reactions";
 import ScheduledActions from "./ScheduledActions";
 import { postOf } from "@/utils/MessageUtils";
 import PostMetrics from "@/components/metrics/PostMetrics";
@@ -97,12 +100,19 @@ export function Markdown({
   onInput?: FormEventHandler<HTMLDivElement>;
   withoutEndingSpace?: boolean;
 }) {
+  const mark = useMark();
+
   // Hack to induce some space to not to overwrite the timestamp.
   if (!withoutEndingSpace) {
     content += "&emsp;&emsp;&emsp;";
 
     if (direction === "outgoing") {
       content += "&emsp;";
+    }
+
+    // The mark's letters are some 6px wide, and an em space 14.
+    if (mark) {
+      content += "&emsp;".repeat(Math.ceil((mark.word.length * 6) / 14));
     }
   }
 
@@ -180,6 +190,7 @@ export function TextMessage({
 }) {
   const [expanded, setExpanded] = useState(false);
   const { translate: t } = useTranslation();
+  const mark = useMark();
 
   // Long is how tall it shows, not how many characters it holds: a link's
   // address is written but not shown, and a wide bubble fits more per line.
@@ -239,6 +250,7 @@ export function TextMessage({
               {/* This invisible inline element does not play well with Markdown block elements. */}
               {!!footer && (
                 <span className="text-[11px] mx-[4px] invisible">
+                  {mark && `${mark.word} `}
                   {dayjs(timestamp).format("HH:mm")}
                   {direction === "outgoing" && (
                     <span className="px-[8px] ml-[3px]"></span>
@@ -279,6 +291,7 @@ export function TextMessage({
             <div className="text-[13px] text-muted-foreground mt-1">
               {footer}
               <span className="text-[11px] mx-[4px] invisible">
+                {mark && `${mark.word} `}
                 {dayjs(timestamp).format("HH:mm")}
                 {direction === "outgoing" && !!status && (
                   <span className="px-[8px] ml-[3px]"></span>
@@ -290,8 +303,10 @@ export function TextMessage({
 
         {/* Timestamp */}
         <div className="text-[11px] text-muted-foreground absolute bottom-[0px] right-[7px] flex items-center">
-          {dayjs(timestamp).format("HH:mm")}
-          {direction === "outgoing" && !!status && <StatusIcon {...status} />}
+          <MessageTime
+            timestamp={timestamp}
+            status={direction === "outgoing" ? status : undefined}
+          />
         </div>
       </div>
 
@@ -338,7 +353,7 @@ function Avatar({
   if (display === "name") {
     return (
       <div
-        className={`text-[12.8px] p-[6px] pb-0 ${
+        className={`text-[12.8px] truncate ${
           (color && AVATAR_TEXT_COLORS[color]) || ""
         }`}
       >
@@ -423,7 +438,7 @@ function PostLink({
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex items-center gap-1 px-[6px] pt-[3px] pb-[5px] text-[13px] text-primary hover:underline w-fit"
+      className="shrink-0 flex items-center gap-1 text-[13px] text-primary hover:underline w-fit"
     >
       <ExternalLink className="w-[14px] h-[14px]" />
       {label}
@@ -431,11 +446,17 @@ function PostLink({
   );
 }
 
-// The message answered, atop the answer. A media bubble keeps its own width:
-// the quote fits in it.
-function QuoteSlot({ quote, text }: { quote: ReactNode; text?: boolean }) {
+// What goes atop a bubble's content: the message answered, a post's link and
+// values. A media bubble keeps its media's width, so what is atop fits in it.
+function TopSlot({
+  text,
+  className = "",
+  children,
+}: PropsWithChildren<{ text?: boolean; className?: string }>) {
   return (
-    <div className={"mb-[2px]" + (text ? "" : " w-0 min-w-full")}>{quote}</div>
+    <div className={className + (text ? "" : " w-0 min-w-full")}>
+      {children}
+    </div>
   );
 }
 
@@ -446,6 +467,8 @@ type BubbleExtras = {
   reactionPill?: ReactNode;
   // What the message's own side can do to it: a scheduled one's edit and cancel.
   manage?: ReactNode;
+  // Where the account's post is on its service, beside who published it.
+  postLink?: ReactNode;
 };
 
 // The space under a bubble: more after the last of a run, and room for its
@@ -498,13 +521,21 @@ export function InMessage({
             </svg>
           </>
         )}
-        {avatar && first && <Avatar {...avatar} display="name" />}
+        {avatar && first && (
+          <div className="p-[6px] pb-0">
+            <Avatar {...avatar} display="name" />
+          </div>
+        )}
         {first && senderName && (
           <div className="text-[12.8px] p-[6px] pb-0 text-primary font-medium">
             {senderName}
           </div>
         )}
-        {quote && <QuoteSlot quote={quote} text={text} />}
+        {quote && (
+          <TopSlot text={text} className="mb-[2px]">
+            {quote}
+          </TopSlot>
+        )}
         {children}
         <MessageActions onReply={onReply} react={react} side="right" />
         {reactionPill}
@@ -526,7 +557,10 @@ export function OutMessage({
   react,
   reactionPill,
   manage,
+  postLink,
 }: PropsWithChildren<UIMessage & BubbleExtras>) {
+  const name = !!avatar && first && <Avatar {...avatar} display="name" />;
+
   return (
     <div
       id={messageId && `message-${messageId}`}
@@ -562,8 +596,27 @@ export function OutMessage({
             </svg>
           </>
         )}
-        {!!avatar && first && <Avatar {...avatar} display="name" />}
-        {quote && <QuoteSlot quote={quote} text={text} />}
+        {postLink ? (
+          <TopSlot
+            text={text}
+            className="flex items-center gap-[5px] px-[6px] pt-[4px] pb-[5px]"
+          >
+            {name && (
+              <>
+                {name}
+                <span className="text-muted-foreground">·</span>
+              </>
+            )}
+            {postLink}
+          </TopSlot>
+        ) : (
+          name && <div className="p-[6px] pb-0">{name}</div>
+        )}
+        {quote && (
+          <TopSlot text={text} className="mb-[2px]">
+            {quote}
+          </TopSlot>
+        )}
         {children}
         <MessageActions
           onReply={onReply}
@@ -684,7 +737,6 @@ function MessageContent(
     }
   });
   const post =
-    props.message.content.type === "data" &&
     props.message.content.kind === "comment"
       ? publicationPost && postQuoteOf(publicationPost)
       : props.message.content.kind === "post" &&
@@ -711,8 +763,8 @@ function MessageContent(
 
   const reply = { messageId: props.message.id, quote, onReply };
 
-  // Reacting, where the service takes it from us; one of the viewer's own,
-  // chosen again, is taken away.
+  // Reacting, where the service takes it from us, or liking a comment; one of
+  // the viewer's own, chosen again, is taken away.
   const conversation = useBoundStore((state) =>
     state.chat.conversations.get(props.message.conversation_id),
   );
@@ -722,23 +774,26 @@ function MessageContent(
       (reaction) =>
         reaction.reactor === ownReactor(props.message.service, ownAgentId),
     ) ?? [];
-  const react = reactTarget &&
+  const onReact = (emoji: string) => {
+    if (!conversation || !reactTarget) return;
+
+    sendReaction(
+      conversation,
+      reactTarget,
+      emoji,
+      mine,
+      ownAgentId || undefined,
+    ).catch(console.error);
+  };
+  const react =
+    reactTarget &&
     conversation &&
-    conversation.type !== "publication" &&
-    (props.windowOpen || !needsWindow(props.message.service)) && (
-      <ReactButton
-        mine={mine}
-        onReact={(emoji) =>
-          void sendReaction(
-            conversation,
-            reactTarget,
-            emoji,
-            mine,
-            ownAgentId || undefined,
-          ).catch(console.error)
-        }
-      />
-    );
+    (props.windowOpen || !needsWindow(props.message.service)) &&
+    (props.message.content.kind === "comment" ? (
+      <LikeButton liked={mine.length > 0} onLike={() => onReact(LIKE)} />
+    ) : (
+      <ReactButton mine={mine} onReact={onReact} />
+    ));
   const reactionPill = !!props.reactions?.length && (
     <ReactionPill
       reactions={props.reactions}
@@ -756,7 +811,6 @@ function MessageContent(
     (conversation?.type !== "publication" || isPost) && (
       <ScheduledActions message={props.message} publication={isPost} />
     );
-  const extras = { react, reactionPill, manage };
 
   let content;
   let text = false;
@@ -846,7 +900,9 @@ function MessageContent(
     const share = props.message.content.data;
     content = (
       <>
-        <PostLink url={share.url} kind={share.type} />
+        <div className="px-[6px] pt-[3px] pb-[5px]">
+          <PostLink url={share.url} kind={share.type} />
+        </div>
         <TextMessage
           header={headerText}
           body={share.title ?? ""}
@@ -859,6 +915,30 @@ function MessageContent(
       </>
     );
     text = true;
+  } else if (
+    props.message.content.type === "data" &&
+    props.message.content.kind === "contacts"
+  ) {
+    content = (
+      <ContactsMessage
+        contacts={props.message.content.data}
+        timestamp={props.message.timestamp}
+        status={direction === "outgoing" ? props.message.status : undefined}
+        direction={direction}
+      />
+    );
+  } else if (
+    props.message.content.type === "data" &&
+    props.message.content.kind === "location"
+  ) {
+    content = (
+      <LocationMessage
+        location={props.message.content.data}
+        timestamp={props.message.timestamp}
+        status={direction === "outgoing" ? props.message.status : undefined}
+        direction={direction}
+      />
+    );
   } else if (props.message.content.type === "parts") {
     // Several media in one message: a contact's attachments, or a carousel
     // the account posted. Downloaded at once while recent, as a photo is, and
@@ -901,7 +981,7 @@ function MessageContent(
     content = (
       <TextMessage
         header={headerText}
-        body={props.message.content.text ?? ""}
+        body={props.message.content.text || `_${blankCommentLabel(t)}_`}
         type="markdown"
         direction={direction}
         timestamp={props.message.timestamp}
@@ -1142,19 +1222,24 @@ function MessageContent(
     (POST_KINDS as readonly string[]).includes(props.message.content.kind) &&
     props.message.content.type !== "data" &&
     (props.message.content as { data?: { url?: string } }).data?.url;
-  if (postUrl || isPost) {
+  const postLink = postUrl && (
+    <PostLink url={postUrl} kind={props.message.content.kind as PostKind} />
+  );
+  if (isPost) {
     content = (
       <>
-        {postUrl && (
-          <PostLink
-            url={postUrl}
-            kind={props.message.content.kind as PostKind}
-          />
-        )}
-        {isPost && <PostMetrics post={props.message} />}
+        <TopSlot text={text}>
+          <PostMetrics post={props.message} />
+        </TopSlot>
         {content}
       </>
     );
+  }
+  const extras = { react, reactionPill, manage, postLink };
+
+  // What a deleted message said stays, faded: its time says it's deleted.
+  if ((props.message.status as { deleted?: string } | null)?.deleted) {
+    content = <div className="opacity-60">{content}</div>;
   }
 
   return (
